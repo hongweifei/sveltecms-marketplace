@@ -70,8 +70,16 @@ if (typeof json !== 'object' || json === null || Array.isArray(json)) {
 	console.error(`✗ ${file}: top level must be a JSON object`);
 	process.exit(1);
 }
-if (!Array.isArray(json.plugins)) {
-	console.error(`✗ ${file}: "plugins" must be an array`);
+// plugins 与 themes 都可省略，但不能两者都没有（空配置只会让市场页空白）。
+// 两个数组的条目规则完全一致：主题与插件同为 zip 资产，只在配置里换一个键。
+for (const key of ['plugins', 'themes']) {
+	if (json[key] !== undefined && !Array.isArray(json[key])) {
+		console.error(`✗ ${file}: "${key}" must be an array`);
+		process.exit(1);
+	}
+}
+if (json.plugins === undefined && json.themes === undefined) {
+	console.error(`✗ ${file}: needs a "plugins" or "themes" array`);
 	process.exit(1);
 }
 
@@ -79,78 +87,85 @@ let staticCount = 0;
 let repoCount = 0;
 const seen = new Set();
 
-json.plugins.forEach((item, i) => {
-	const where = `plugin item #${i}`;
-	if (typeof item !== 'object' || item === null || Array.isArray(item)) {
-		fail(where, 'not an object');
-		return;
-	}
-	if (item.type === 'static') {
-		const label = typeof item.name === 'string' && item.name ? item.name : where;
-		if (typeof item.name !== 'string' || !PLUGIN_NAME_RE.test(item.name)) {
-			fail(where, `invalid name (must match ${PLUGIN_NAME_RE.source})`);
-		} else if (seen.has(item.name)) {
-			fail(where, `duplicate entry for "${item.name}" (only the first one would be kept)`);
-		} else {
-			seen.add(item.name);
-			staticCount++;
+/** 校验一个条目列表；seen 由调用方共享，重名跨列表同样去重（与运行期一致） */
+function checkItems(items, kind) {
+	if (!Array.isArray(items)) return;
+	items.forEach((item, i) => {
+		const where = `${kind} item #${i}`;
+		if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+			fail(where, 'not an object');
+			return;
 		}
-		if (typeof item.version !== 'string' || !item.version.trim()) fail(label, 'missing version');
-		if (typeof item.download !== 'string' || !item.download.trim()) {
-			fail(label, 'missing download');
-		} else {
-			const scheme = urlScheme(item.download);
-			if (remote && scheme !== 'https') fail(label, 'remote config download must be https://');
-			else if (!remote && scheme !== null && scheme !== 'http' && scheme !== 'https') {
-				fail(label, `unsupported download scheme "${scheme}:"`);
+		if (item.type === 'static') {
+			const label = typeof item.name === 'string' && item.name ? item.name : where;
+			if (typeof item.name !== 'string' || !PLUGIN_NAME_RE.test(item.name)) {
+				fail(where, `invalid name (must match ${PLUGIN_NAME_RE.source})`);
+			} else if (seen.has(item.name)) {
+				fail(where, `duplicate entry for "${item.name}" (only the first one would be kept)`);
+			} else {
+				seen.add(item.name);
+				staticCount++;
 			}
-		}
-		if (typeof item.sha256 !== 'string' || !SHA256_RE.test(item.sha256)) {
-			fail(label, 'sha256 must be a 64-char hex digest');
-		}
-		if (
-			item.homepage !== undefined &&
-			(typeof item.homepage !== 'string' || !isHttpUrl(item.homepage))
-		) {
-			fail(label, 'homepage must be an http(s) URL');
-		}
-		if (
-			item.size !== undefined &&
-			(typeof item.size !== 'number' || !Number.isFinite(item.size) || item.size < 0)
-		) {
-			fail(label, 'size must be a non-negative number');
-		}
-		return;
-	}
-	if (item.type === 'repo') {
-		if (typeof item.url !== 'string' || !item.url.trim()) {
-			fail(where, 'missing url');
+			if (typeof item.version !== 'string' || !item.version.trim()) fail(label, 'missing version');
+			if (typeof item.download !== 'string' || !item.download.trim()) {
+				fail(label, 'missing download');
+			} else {
+				const scheme = urlScheme(item.download);
+				if (remote && scheme !== 'https') fail(label, 'remote config download must be https://');
+				else if (!remote && scheme !== null && scheme !== 'http' && scheme !== 'https') {
+					fail(label, `unsupported download scheme "${scheme}:"`);
+				}
+			}
+			if (typeof item.sha256 !== 'string' || !SHA256_RE.test(item.sha256)) {
+				fail(label, 'sha256 must be a 64-char hex digest');
+			}
+			if (
+				item.homepage !== undefined &&
+				(typeof item.homepage !== 'string' || !isHttpUrl(item.homepage))
+			) {
+				fail(label, 'homepage must be an http(s) URL');
+			}
+			if (
+				item.size !== undefined &&
+				(typeof item.size !== 'number' || !Number.isFinite(item.size) || item.size < 0)
+			) {
+				fail(label, 'size must be a non-negative number');
+			}
 			return;
 		}
-		const key = `repo:${item.url}`;
-		if (seen.has(key)) {
-			fail(where, `duplicate entry for "${key}" (only the first one would be kept)`);
+		if (item.type === 'repo') {
+			if (typeof item.url !== 'string' || !item.url.trim()) {
+				fail(where, 'missing url');
+				return;
+			}
+			const key = `repo:${item.url}`;
+			if (seen.has(key)) {
+				fail(where, `duplicate entry for "${key}" (only the first one would be kept)`);
+				return;
+			}
+			const parsed = parseRepoUrl(item.url);
+			if (!parsed) fail(where, `url does not resolve to a github.com/gitee.com repo: "${item.url}"`);
+			else repoCount++;
+			if (
+				item.name !== undefined &&
+				(typeof item.name !== 'string' || !PLUGIN_NAME_RE.test(item.name))
+			) {
+				fail(where, `name must match ${PLUGIN_NAME_RE.source}`);
+			}
+			if (
+				item.limit !== undefined &&
+				(typeof item.limit !== 'number' || !Number.isInteger(item.limit) || item.limit < 1)
+			) {
+				fail(where, 'limit must be a positive integer');
+			}
 			return;
 		}
-		const parsed = parseRepoUrl(item.url);
-		if (!parsed) fail(where, `url does not resolve to a github.com/gitee.com repo: "${item.url}"`);
-		else repoCount++;
-		if (
-			item.name !== undefined &&
-			(typeof item.name !== 'string' || !PLUGIN_NAME_RE.test(item.name))
-		) {
-			fail(where, `name must match ${PLUGIN_NAME_RE.source}`);
-		}
-		if (
-			item.limit !== undefined &&
-			(typeof item.limit !== 'number' || !Number.isInteger(item.limit) || item.limit < 1)
-		) {
-			fail(where, 'limit must be a positive integer');
-		}
-		return;
-	}
-	fail(where, `unknown type "${String(item.type)}"`);
-});
+		fail(where, `unknown type "${String(item.type)}"`);
+	});
+}
+
+checkItems(json.plugins, 'plugin');
+checkItems(json.themes, 'theme');
 
 if (problems.length > 0) {
 	console.error(`✗ ${file} — ${problems.length} problem(s):`);
@@ -159,5 +174,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-	`✓ ${file} — ${staticCount + repoCount} plugin(s) valid (static: ${staticCount}, repo: ${repoCount})`
+	`✓ ${file} — ${staticCount + repoCount} item(s) valid (static: ${staticCount}, repo: ${repoCount})`
 );

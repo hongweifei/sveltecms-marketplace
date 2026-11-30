@@ -2,5 +2,6 @@
 	"plugins": [
 		{ "type": "repo", "url": "github.com/hongweifei/sveltecms-plugin-comments" },
 		{ "type": "repo", "url": "github.com/hongweifei/sveltecms-plugin-resource" }
-	]
+	],
+	"themes": [{ "type": "repo", "url": "github.com/hongweifei/sveltecms-theme-resource" }]
 }
