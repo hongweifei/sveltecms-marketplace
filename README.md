@@ -47,6 +47,19 @@ node -e "const AdmZip=require('adm-zip');const z=new AdmZip();z.addLocalFolder('
 PR 会由 CI 自动校验（`scripts/market-validate.mjs`），非法条目无法合并。
 合并即上架。
 
+### 主题：收录到 `themes`
+
+主题与插件同为 zip 资产，条目结构完全一致，只是换个键：
+
+```json
+{
+	"plugins": [{ "type": "repo", "url": "github.com/you/your-plugin" }],
+	"themes": [{ "type": "repo", "url": "github.com/you/your-theme" }]
+}
+```
+
+两个数组都可省略，但不能都没有。主题 zip 的根目录须含 `theme.config.ts`，落地目录名以其中的 `name` 为准。站长的入口在后台「主题 → 主题市场」。
+
 ### 可选：钉哈希条目（static）
 
 默认的 `repo` 条目安装时依赖 HTTPS 传输完整性（卡片会标「未固定哈希」）。
